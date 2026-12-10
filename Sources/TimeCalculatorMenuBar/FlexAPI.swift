@@ -3,6 +3,8 @@ import Foundation
 /// Internal web API contract observed in the published Reflex 1.3.6 client.
 /// No third-party code is executed or embedded. Live authenticated validation remains required.
 enum FlexAPI {
+    // Only the leave block type represented in the existing API fixtures is recognized.
+    private static let timedLeaveType = "ANNUAL_TIME_OFF"
     static let identityPath = "/api/v2/workspace/users/me/workspace-users"
 
     static func schedulePath(userID: String, now: Date, calendar: Calendar = .current) -> String {
@@ -94,7 +96,8 @@ enum FlexAPI {
             let today = String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
             guard !isWorking, targetDate == today, let day = targetDayWorkSchedule, day.date == today,
                   !day.workRecords.isEmpty else { return nil }
-            var work: [Range<Double>] = [], rest: [Range<Double>] = []
+            // Keep approved timed leave separate from actual work and breaks.
+            var work: [Range<Double>] = [], rest: [Range<Double>] = [], leave: [Range<Double>] = []
             for record in day.workRecords {
                 let start = record.blockTimeFrom.timeStamp
                 let end = record.blockTimeTo.timeStamp
@@ -104,11 +107,15 @@ enum FlexAPI {
                 switch record.workFormType {
                 case "WORK": work.append(start..<end)
                 case "REST": rest.append(start..<end)
+                case FlexAPI.timedLeaveType: leave.append(start..<end)
                 default: return nil
                 }
             }
             guard !work.isEmpty else { return nil }
-            return FlexWorkRecord(date: date, minutes: FlexAPI.netMinutes(work: work, rest: rest), accountID: userID)
+            let credit = FlexAPI.partialLeave(from: leave)
+            guard leave.isEmpty || credit != nil else { return nil }
+            return FlexWorkRecord(date: date, minutes: FlexAPI.netMinutes(work: work, rest: rest + leave),
+                                  accountID: userID, leaveType: credit)
         }
     }
 
@@ -175,18 +182,16 @@ enum FlexAPI {
             guard FlexImportScope.index(for: date, now: now, calendar: calendar) != nil else {
                 excluded.append("\(label): 이번 주의 오늘 이전 평일이 아님"); continue
             }
-            guard day.dayOffs.isEmpty else {
-                excluded.append("\(label): 휴무/휴가 지정 있음"); continue
-            }
             guard !day.timeBlocks.isEmpty else {
                 excluded.append("\(label): 근무 구간 없음"); continue
             }
-            let unknown = Set(day.timeBlocks.map(\.type)).subtracting(["WORK", "REST"])
+            let unknown = Set(day.timeBlocks.map(\.type)).subtracting(["WORK", "REST", timedLeaveType])
             guard unknown.isEmpty else {
                 excluded.append("\(label): 미지원 근무유형 \(unknown.sorted().map { String($0.prefix(60)) }.joined(separator: ", "))"); continue
             }
             let nextDay = calendar.date(byAdding: .day, value: 1, to: date)!
-            var work: [Range<Double>] = [], rest: [Range<Double>] = []
+            // Keep approved timed leave separate from actual work and breaks.
+            var work: [Range<Double>] = [], rest: [Range<Double>] = [], leave: [Range<Double>] = []
             var valid = true
             for block in day.timeBlocks {
                 guard !block.value.allDay,
@@ -195,8 +200,11 @@ enum FlexAPI {
                       start.isFinite, end.isFinite, end > start,
                       start >= date.timeIntervalSince1970 * 1000,
                       end <= nextDay.timeIntervalSince1970 * 1000 else { valid = false; break }
-                if block.type == "REST" { rest.append(start..<end) }
-                else { work.append(start..<end) }
+                switch block.type {
+                case "REST": rest.append(start..<end)
+                case timedLeaveType: leave.append(start..<end)
+                default: work.append(start..<end)
+                }
             }
             guard valid else {
                 excluded.append("\(label): 종일/시각 누락/날짜 경계 밖 구간"); continue
@@ -204,14 +212,32 @@ enum FlexAPI {
             guard !work.isEmpty else {
                 excluded.append("\(label): WORK 구간 없음"); continue
             }
-            let minutes = netMinutes(work: work, rest: rest)
+            let credit = partialLeave(from: leave)
+            // Day-off metadata alone has no duration and cannot establish a leave credit.
+            guard leave.isEmpty ? day.dayOffs.isEmpty : credit != nil else {
+                let types = Set(day.dayOffs.map(\.type)).sorted().map { String($0.prefix(60)) }
+                let detail = types.isEmpty ? "" : " (\(types.joined(separator: ", ")))"
+                excluded.append("\(label): 휴무/휴가 인정시간 확인 불가\(detail)"); continue
+            }
+            let minutes = netMinutes(work: work, rest: rest + leave)
             guard (0...24 * 60).contains(minutes) else {
                 excluded.append("\(label): 하루 범위를 초과한 근무시간"); continue
             }
-            records.append(FlexWorkRecord(date: date, minutes: minutes, accountID: userID))
+            records.append(FlexWorkRecord(date: date, minutes: minutes, accountID: userID,
+                                          leaveType: credit ?? LeaveType.none))
         }
         guard Set(records.map(\.date)).count == records.count else { throw Failure.duplicateDate }
         return Report(records: records, receivedDays: response.dailySchedules.count, excluded: excluded)
+    }
+
+    // Merge repeated or overlapping blocks before mapping the supported partial-day credits.
+    private static func partialLeave(from intervals: [Range<Double>]) -> LeaveType? {
+        let duration = merged(intervals).reduce(0.0) { $0 + ($1.upperBound - $1.lowerBound) }
+        switch duration {
+        case 7_200_000: return .halfHalf
+        case 14_400_000: return .half
+        default: return nil
+        }
     }
 
     private static func netMinutes(work: [Range<Double>], rest: [Range<Double>]) -> Int {

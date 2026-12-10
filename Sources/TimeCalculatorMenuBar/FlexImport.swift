@@ -4,6 +4,8 @@ struct FlexWorkRecord: Identifiable, Equatable {
     let date: Date
     let minutes: Int
     var accountID: String? = nil
+    // A missing leave type means the endpoint did not establish the day’s leave status.
+    var leaveType: LeaveType? = nil
     var id: Date { date }
 }
 
@@ -55,16 +57,19 @@ enum FlexImportPolicy {
             let day = data[index]
             guard !day.isConfirmed || day.isFlexAutoLocked else { continue }
             guard !day.lockStart, !day.lockEnd, !day.lockManual,
-                day.leaveType == .none
+                day.leaveType != .annual
             else { continue }
+            // Keep work minutes and leave credit separate for the daily calculator.
+            let leaveType = record.leaveType ?? day.leaveType
             let hours = String(record.minutes / 60)
             let minutes = String(record.minutes % 60)
             if day.importedFromFlex, day.mode == .manual,
-                day.manualHours == hours, day.manualMinutes == minutes,
+                day.leaveType == leaveType, day.manualHours == hours, day.manualMinutes == minutes,
                 day.start.isEmpty, day.end.isEmpty, day.isFlexAutoLocked
             {
                 continue
             }
+            data[index].leaveType = leaveType
             data[index].mode = .manual
             data[index].start = ""
             data[index].end = ""
@@ -75,12 +80,12 @@ enum FlexImportPolicy {
             data[index].importedFromFlex = true
             count += 1
         }
-        guard count > 0 else { return .unchanged("변경할 기록이 없어요. 잠금·고정·휴가가 있는 날짜는 건너뛰어요.") }
+        guard count > 0 else { return .unchanged("변경할 기록이 없어요. 잠금·고정·종일 연차가 있는 날짜는 건너뛰어요.") }
         let skipped = records.count - count
         let message =
             skipped == 0
             ? "이번 주 flex 기록 \(count)일을 반영했어요."
-            : "이번 주 flex 기록 \(count)일을 반영했어요. 변경이 없거나 잠금·고정·휴가 등이 있는 \(skipped)일은 건너뛰었어요."
+            : "이번 주 flex 기록 \(count)일을 반영했어요. 변경이 없거나 잠금·고정·종일 연차 등이 있는 \(skipped)일은 건너뛰었어요."
         return .applied(
             data: data, week: week, account: accounts.first,
             startsNewWeek: canStartNewWeek, message: message)

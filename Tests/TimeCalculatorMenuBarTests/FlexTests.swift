@@ -13,10 +13,10 @@ struct FlexTests {
         calendar.date(from: DateComponents(year: 2026, month: 11, day: day, hour: 12))!
     }
 
-    private func payload(blocks: [[String: Any]], user: String = "me") throws -> Data {
+    private func payload(blocks: [[String: Any]], user: String = "me", dayOffs: [[String: String]] = []) throws -> Data {
         try JSONSerialization.data(withJSONObject: [
             "userIdHash": user,
-            "dailySchedules": [["date": "2026-11-02", "dayOffs": [], "timeBlocks": blocks]]
+            "dailySchedules": [["date": "2026-11-02", "dayOffs": dayOffs, "timeBlocks": blocks]]
         ])
     }
     private func block(_ type: String, _ startHour: Int, _ endHour: Int) -> [String: Any] {
@@ -100,6 +100,34 @@ struct FlexTests {
         }
     }
 
+    // A blank weekly card should receive both components from the Flex response.
+    @Test func partialLeaveAndWorkAreImportedTogether() throws {
+        for (leave, leaveHours, workHours) in [(LeaveType.half, 4, 4), (.halfHalf, 2, 6)] {
+            let suite = "FlexTests.partialLeave.\(UUID())"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let vm = TimeCalculatorViewModel(defaults: defaults, now: date(6), calendar: calendar)
+            let work = block("WORK", 9, 9 + workHours)
+            let timeOff = block("ANNUAL_TIME_OFF", 9 + workHours, 17)
+            let data = try payload(blocks: [work, timeOff, timeOff], dayOffs: [["type": "TEST_LEAVE"]])
+            let records = try FlexAPI.records(from: data, userID: "me", now: date(6), calendar: calendar)
+
+            #expect(records.first?.leaveType == leave)
+            #expect(records.first?.minutes == workHours * 60)
+            _ = vm.importFlexRecords(records, now: date(6))
+            #expect(vm.weeklyData[0].leaveType == leave)
+            #expect(getLeaveCreditMinutes(vm.weeklyData[0]) == leaveHours * 60)
+            #expect(getDailyMinutes(vm.weeklyData[0]) == 480)
+
+            // A later weekly response can remove a previously synced leave.
+            let corrected = try FlexAPI.records(from: payload(blocks: [block("WORK", 9, 17)]),
+                                                userID: "me", now: date(6), calendar: calendar)
+            _ = vm.importFlexRecords(corrected, now: date(6))
+            #expect(vm.weeklyData[0].leaveType == .none)
+            #expect(getDailyMinutes(vm.weeklyData[0]) == 480)
+        }
+    }
+
     @Test func longWorkDayIsImportedAndUnknownTypeHasReason() throws {
         let longDay = try payload(blocks: [block("WORK", 8, 20), block("REST", 12, 13)])
         let report = try FlexAPI.report(from: longDay, userID: "me", now: date(6), calendar: calendar)
@@ -172,13 +200,14 @@ struct FlexTests {
              "blockTimeFrom": ["timeStamp": dayStart + Double(from) * 3_600_000],
              "blockTimeTo": ["timeStamp": dayStart + Double(to) * 3_600_000]]
         }
-        func status(ongoing: Any, end: Int) throws -> FlexAPI.ClockStatus {
+        func status(ongoing: Any, end: Int, includeLeave: Bool = false) throws -> FlexAPI.ClockStatus {
             let json: [String: Any] = [
                 "targetDate": "2026-11-02",
                 "onGoingRecordPack": ongoing,
                 "targetDayWorkSchedule": [
                     "date": "2026-11-02",
                     "workRecords": [record("WORK", from: 9, to: end), record("REST", from: 12, to: 13)]
+                        + (includeLeave ? [record("ANNUAL_TIME_OFF", from: 17, to: 19)] : [])
                 ]
             ]
             return try JSONDecoder().decode(FlexAPI.ClockStatus.self, from: JSONSerialization.data(withJSONObject: json))
@@ -188,6 +217,11 @@ struct FlexTests {
         #expect(working.completedRecord(userID: "me", now: now, calendar: calendar) == nil)
         let finished = try status(ongoing: NSNull(), end: 18)
         #expect(finished.completedRecord(userID: "me", now: now, calendar: calendar)?.minutes == 480)
+        // Today’s completed shift can carry a timed leave block alongside work.
+        let mixed = try status(ongoing: NSNull(), end: 16, includeLeave: true)
+        let mixedRecord = mixed.completedRecord(userID: "me", now: now, calendar: calendar)
+        #expect(mixedRecord?.minutes == 360)
+        #expect(mixedRecord?.leaveType == .halfHalf)
         let future = try status(ongoing: NSNull(), end: 20)
         #expect(future.completedRecord(userID: "me", now: now, calendar: calendar) == nil)
     }
