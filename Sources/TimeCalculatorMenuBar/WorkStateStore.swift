@@ -10,6 +10,8 @@ final class WorkStateStore {
     struct TodayState {
         var startTime: Date
         var endTime: Date
+        var originalStartTime: Date? = nil
+        var originalEndTime: Date? = nil
         var isStartTimeFromFlex: Bool
         var targetWorkMinutes: Int
         var baseTargetWorkMinutes: Int
@@ -40,6 +42,8 @@ final class WorkStateStore {
         return LoadedState(
             today: TodayState(
                 startTime: start, endTime: end,
+                originalStartTime: defaults.object(forKey: Keys.originalStartTime) as? Date,
+                originalEndTime: defaults.object(forKey: Keys.originalEndTime) as? Date,
                 isStartTimeFromFlex: defaults.bool(forKey: Keys.isStartTimeFromFlex),
                 targetWorkMinutes: base, baseTargetWorkMinutes: base,
                 manualOverrideTargetMinutes: defaults.object(forKey: Keys.manualOverrideTargetMinutes) as? Int,
@@ -111,6 +115,8 @@ final class WorkStateStore {
         defaults.set(state.startTime, forKey: Keys.startTime)
         defaults.set(state.isStartTimeFromFlex, forKey: Keys.isStartTimeFromFlex)
         defaults.set(state.endTime, forKey: Keys.endTime)
+        defaults.set(state.originalStartTime, forKey: Keys.originalStartTime)
+        defaults.set(state.originalEndTime, forKey: Keys.originalEndTime)
         defaults.set(state.targetWorkMinutes, forKey: Keys.targetWorkMinutes)
         defaults.set(state.baseTargetWorkMinutes, forKey: Keys.baseTargetWorkMinutes)
         if let manualOverrideTargetMinutes = state.manualOverrideTargetMinutes {
@@ -189,6 +195,8 @@ final class WorkStateStore {
         static let startTime = "startTime"
         static let isStartTimeFromFlex = "isStartTimeFromFlex"
         static let endTime = "endTime"
+        static let originalStartTime = "today.originalStartTime"
+        static let originalEndTime = "today.originalEndTime"
         static let targetWorkMinutes = "targetWorkMinutes"
         static let baseTargetWorkMinutes = "baseTargetWorkMinutes"
         static let manualOverrideTargetMinutes = "manualOverrideTargetMinutes"

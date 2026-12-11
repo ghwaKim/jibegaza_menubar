@@ -11,6 +11,8 @@ final class TimeCalculatorViewModel: ObservableObject {
     @Published private(set) var isStartTimeFromFlex: Bool
     @Published private(set) var startTime: Date
     @Published private(set) var endTime: Date
+    @Published private var originalStartTime: Date?
+    @Published private var originalEndTime: Date?
     @Published private(set) var targetWorkMinutes: Int
     @Published private(set) var baseTargetWorkMinutes: Int
     @Published private(set) var menuBarDisplayMode: MenuBarDisplayMode?
@@ -58,6 +60,8 @@ final class TimeCalculatorViewModel: ObservableObject {
         baseTargetWorkMinutes = today.baseTargetWorkMinutes
         startTime = today.startTime
         endTime = today.endTime
+        originalStartTime = today.originalStartTime
+        originalEndTime = today.originalEndTime
         isStartTimeFromFlex = today.isStartTimeFromFlex
         menuBarDisplayMode = saved.menuBarDisplayMode
         isStartTimeUnset = today.isStartTimeUnset
@@ -180,6 +184,19 @@ final class TimeCalculatorViewModel: ObservableObject {
 
     var formattedEndTime: String {
         isEndTimeUnset ? "-- --" : formattedClock(endTime)
+    }
+
+    var formattedOriginalStartTime: String? {
+        guard !isStartTimeUnset, let originalStartTime,
+            formattedClock(originalStartTime) != formattedStartTime else { return nil }
+        return formattedClock(originalStartTime)
+    }
+
+    var formattedOriginalEndTime: String? {
+        guard !isEndTimeUnset, appliesCoreTime, let originalEndTime,
+            constrainedEnd(originalEndTime) == endTime,
+            formattedClock(originalEndTime) != formattedEndTime else { return nil }
+        return formattedClock(originalEndTime)
     }
 
     var formattedWorkedToday: String {
@@ -321,6 +338,7 @@ final class TimeCalculatorViewModel: ObservableObject {
         currentTime = now
         handleDayChangeIfNeeded(for: now)
         startTime = constrainedStart(date)
+        originalStartTime = date < startTime ? date : nil
         isStartTimeUnset = false
         isEndTimeUnset = false
         isStartTimeFromFlex = true
@@ -338,11 +356,12 @@ final class TimeCalculatorViewModel: ObservableObject {
     }
 
     func updateStartTime(_ newValue: Date) {
-        if constrainedStart(newValue) != startTime { isStartTimeFromFlex = false }
+        if newValue != (originalStartTime ?? startTime) { isStartTimeFromFlex = false }
         lastEditedField = .startTime
         isStartTimeUnset = false
         isEndTimeUnset = false
         startTime = constrainedStart(newValue)
+        originalStartTime = newValue < startTime ? newValue : nil
         if isManualTargetSelectionActive {
             syncManualTargetFromTimes()
         } else {
@@ -357,6 +376,7 @@ final class TimeCalculatorViewModel: ObservableObject {
         isStartTimeUnset = false
         isEndTimeUnset = false
         endTime = constrainedEnd(newValue)
+        originalEndTime = newValue < endTime ? newValue : nil
         if isManualTargetSelectionActive {
             syncManualTargetFromTimes()
         } else {
@@ -413,6 +433,8 @@ final class TimeCalculatorViewModel: ObservableObject {
         isStartTimeFromFlex = false
         baseTargetWorkMinutes = 8 * 60
         let defaultStart = calendar.date(bySettingHour: 8, minute: 0, second: 0, of: now) ?? now
+        originalStartTime = nil
+        originalEndTime = nil
         startTime = defaultStart
         endTime = addingMinutes(baseTargetWorkMinutes + fixedBreakMinutes, to: defaultStart)
         isStartTimeUnset = true
@@ -667,6 +689,8 @@ final class TimeCalculatorViewModel: ObservableObject {
         isStartTimeFromFlex = false
         trackedDayStart = calendar.startOfDay(for: referenceDate)
         let defaultStart = calendar.date(bySettingHour: 8, minute: 0, second: 0, of: referenceDate) ?? referenceDate
+        originalStartTime = nil
+        originalEndTime = nil
         startTime = defaultStart
         endTime = addingMinutes(baseTargetWorkMinutes + fixedBreakMinutes, to: defaultStart)
         isStartTimeUnset = true
@@ -697,9 +721,12 @@ final class TimeCalculatorViewModel: ObservableObject {
 
     private func alignTimesUsingLastEditedField() {
         let times = todayCalculator.alignedTimes(start: startTime, end: endTime,
-            targetWorkMinutes: targetWorkMinutes, lastEditedField: lastEditedField, appliesCoreTime: appliesCoreTime)
+            targetWorkMinutes: targetWorkMinutes, lastEditedField: lastEditedField, appliesCoreTime: appliesCoreTime,
+            originalEnd: originalEndTime)
+        if times.start != startTime { originalStartTime = nil }
         startTime = times.start
         endTime = times.end
+        originalEndTime = times.originalEnd
     }
 
     private func syncManualTargetFromTimes() {
@@ -763,6 +790,7 @@ final class TimeCalculatorViewModel: ObservableObject {
 
     private func persistTodayState() {
         store.saveToday(.init(startTime: startTime, endTime: endTime,
+            originalStartTime: originalStartTime, originalEndTime: originalEndTime,
             isStartTimeFromFlex: isStartTimeFromFlex, targetWorkMinutes: targetWorkMinutes,
             baseTargetWorkMinutes: baseTargetWorkMinutes, manualOverrideTargetMinutes: manualOverrideTargetMinutes,
             isManualTargetSelectionActive: isManualTargetSelectionActive,
