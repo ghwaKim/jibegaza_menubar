@@ -42,8 +42,12 @@ struct TodayWorkView: View {
                 sectionHeader("요약")
                 VStack(alignment: .leading, spacing: 10) {
                     summaryLine(title: "목표 근무 시간", value: viewModel.formattedTargetWork)
-                    summaryLine(title: "출근 시간", value: viewModel.formattedStartTime)
-                    summaryLine(title: "퇴근 가능 시각", value: viewModel.formattedEndTime)
+                    summaryLine(
+                        title: "출근 시간", value: viewModel.formattedStartTime,
+                        original: viewModel.formattedOriginalStartTime)
+                    summaryLine(
+                        title: "퇴근 가능 시각", value: viewModel.formattedEndTime,
+                        original: viewModel.formattedOriginalEndTime)
                     summaryLine(title: "오늘 총 근무시간", value: viewModel.formattedWorkedToday)
                     summaryLine(
                         title: viewModel.remainingWorkLabel, value: viewModel.formattedRemainingToday,
@@ -190,17 +194,27 @@ struct TodayWorkView: View {
         }
     }
 
-    private func summaryLine(title: String, value: String, description: String? = nil) -> some View {
+    private func summaryLine(
+        title: String, value: String, description: String? = nil,
+        original: String? = nil
+    ) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 12)
-                Text(value)
-                    .font(.subheadline.monospacedDigit())
-                    .fontWeight(.semibold)
-                    .foregroundStyle(.primary)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(value)
+                        .font(.subheadline.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.primary)
+                    if let original {
+                        Text("(\(original))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
             }
             .font(.system(size: 13))
             if let description {

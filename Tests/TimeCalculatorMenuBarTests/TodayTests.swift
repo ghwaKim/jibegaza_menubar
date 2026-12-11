@@ -53,6 +53,46 @@ struct TodayTests {
         TimeCalculatorViewModel(defaults: UserDefaults(suiteName: "TodayTests.\(UUID().uuidString)")!, now: now)
     }
 
+    @Test func originalSummaryTimesSurviveReloadAndClearWhenNoLongerCorrected() {
+        let defaults = UserDefaults(suiteName: "TodayTests.\(UUID().uuidString)")!
+        let now = date(10)
+        let vm = TimeCalculatorViewModel(defaults: defaults, now: now)
+        vm.updatePresetTargetHours(4)
+        vm.syncFlexClockIn(date(7, 50), now: now)
+
+        let reloaded = TimeCalculatorViewModel(defaults: defaults, now: now)
+        #expect(reloaded.formattedStartTime == "오전 8:00")
+        #expect(reloaded.formattedOriginalStartTime == "오전 7:50")
+        #expect(reloaded.formattedEndTime == "오후 3:30")
+        #expect(reloaded.formattedOriginalEndTime == "오후 12:00")
+
+        reloaded.updateStartTime(date(9))
+        #expect(reloaded.formattedOriginalStartTime == nil)
+        #expect(reloaded.formattedOriginalEndTime == "오후 2:00")
+
+        reloaded.updatePresetTargetHours(6)
+        #expect(reloaded.formattedOriginalEndTime == nil)
+
+        reloaded.resetTodayState()
+        #expect(reloaded.formattedOriginalStartTime == nil)
+        #expect(reloaded.formattedOriginalEndTime == nil)
+    }
+
+    @Test func manuallyCorrectedEndTimeSurvivesReload() {
+        let defaults = UserDefaults(suiteName: "TodayTests.\(UUID().uuidString)")!
+        let now = date(10)
+        let vm = TimeCalculatorViewModel(defaults: defaults, now: now)
+        vm.updatePresetTargetHours(4)
+        vm.updateEndTime(date(14))
+
+        let reloaded = TimeCalculatorViewModel(defaults: defaults, now: now)
+        #expect(reloaded.formattedEndTime == "오후 3:30")
+        #expect(reloaded.formattedOriginalEndTime == "오후 2:00")
+
+        reloaded.updateEndTime(date(15, 30))
+        #expect(reloaded.formattedOriginalEndTime == nil)
+    }
+
     @Test func coreTimeAndOvertimeAreSeparate() {
         let vm = model(now: date(15, 10))
         vm.updateTodayTargetSelection(.sixHours)

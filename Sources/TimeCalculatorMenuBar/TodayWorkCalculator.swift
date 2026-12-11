@@ -18,15 +18,18 @@ struct TodayWorkCalculator {
     }
 
     func alignedTimes(
-        start: Date, end: Date, targetWorkMinutes: Int, lastEditedField: EditedField, appliesCoreTime: Bool
-    ) -> (start: Date, end: Date) {
+        start: Date, end: Date, targetWorkMinutes: Int, lastEditedField: EditedField, appliesCoreTime: Bool,
+        originalEnd: Date? = nil
+    ) -> (start: Date, end: Date, originalEnd: Date?) {
         var startTime = constrainedStart(start)
         var endTime = end
+        var endBeforeCorrection = originalEnd ?? end
         switch lastEditedField {
         case .startTime:
             let minutes = calendar.component(.hour, from: startTime) * 60 + calendar.component(.minute, from: startTime)
             let result = calculateReverseTime(baseTimeMinutes: minutes, targetMinutes: targetWorkMinutes, type: .end)
-            endTime = constrainedEnd(addingMinutes(result - minutes, to: startTime), appliesCoreTime: appliesCoreTime)
+            endBeforeCorrection = addingMinutes(result - minutes, to: startTime)
+            endTime = constrainedEnd(endBeforeCorrection, appliesCoreTime: appliesCoreTime)
         case .endTime:
             endTime = constrainedEnd(endTime, appliesCoreTime: appliesCoreTime)
             let minutes = calendar.component(.hour, from: endTime) * 60 + calendar.component(.minute, from: endTime)
@@ -36,13 +39,13 @@ struct TodayWorkCalculator {
                 startTime = calendar.date(bySettingHour: 8, minute: 0, second: 0, of: endTime) ?? endTime
                 let endMinutes = calculateReverseTime(
                     baseTimeMinutes: earliestStartMinutes, targetMinutes: targetWorkMinutes, type: .end)
-                endTime = constrainedEnd(
-                    addingMinutes(endMinutes - earliestStartMinutes, to: startTime), appliesCoreTime: appliesCoreTime)
+                endBeforeCorrection = addingMinutes(endMinutes - earliestStartMinutes, to: startTime)
+                endTime = constrainedEnd(endBeforeCorrection, appliesCoreTime: appliesCoreTime)
             } else {
                 startTime = addingMinutes(result - minutes, to: endTime)
             }
         }
-        return (startTime, endTime)
+        return (startTime, endTime, endBeforeCorrection < endTime ? endBeforeCorrection : nil)
     }
 
     private func overlapMinutes(firstStart: Date, firstEnd: Date, secondStart: Date, secondEnd: Date) -> Int {
