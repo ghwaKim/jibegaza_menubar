@@ -38,6 +38,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 30
     permissions:
+      actions: read
       contents: write
     env:
       RELEASE_CHANNEL: ${{ inputs.channel }}
@@ -67,7 +68,44 @@ jobs:
           SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
         run: zsh scripts/setup_updates.sh "$SPARKLE_PUBLIC_KEY"
 
+      - name: Look up successful PR checks for this commit
+        id: prior_checks
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+
+          if ! run_id="$(
+            gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/pr-checks.yml/runs" \
+              -f head_sha="$sha" -f status=success -F per_page=100 |
+              jq -r --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY_ID" \
+                --arg branch "$GITHUB_REF_NAME" --arg channel "$RELEASE_CHANNEL" '
+                [.workflow_runs[] |
+                 select(.head_sha == $sha and (.head_repository.id | tostring) == $repo
+                        and .status == "completed" and .conclusion == "success") |
+                 select(if $channel == "stable" then .event == "push" and .head_branch == $branch
+                        else .event == "push" or .event == "workflow_dispatch" end)] |
+                first | .id // empty
+              '
+          )"; then
+            echo "Could not look up PR checks. Running the full checks."
+          elif [[ -z "$run_id" ]]; then
+            echo "No successful PR checks for $sha. Running the full checks."
+          elif gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?filter=latest" |
+            jq -e 'any(.jobs[];
+              .name == "Tests and release package" and .conclusion == "success" and
+              any(.steps[]; .name == "Validate tests, build, archive and update signatures"
+                            and .conclusion == "success"))' >/dev/null; then
+            echo "Reusing PR checks from run $run_id for $sha."
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Could not confirm the validation job passed. Running the full checks."
+          fi
+
       - name: Run tests
+        if: steps.prior_checks.outputs.passed != 'true'
         run: zsh scripts/check.sh
 
       - name: Build, sign, validate and publish
