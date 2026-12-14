@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 final class MenuBarController: NSObject, NSPopoverDelegate {
     private let viewModel: TimeCalculatorViewModel
-    private let statusItem = NSStatusBar.system.statusItem(withLength: 116)
+    private let statusItem = NSStatusBar.system.statusItem(withLength: 86)
     private let popover = NSPopover()
     private var titleUpdates: AnyCancellable?
     private var contentHeight: CGFloat = 560
